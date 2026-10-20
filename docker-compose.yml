@@ -1,0 +1,27 @@
+services:
+  nginx:
+    image: nginx:1.29-alpine
+    container_name: compozy-lan
+    restart: unless-stopped
+
+    # network_mode host e' obrigatorio, nao preferencia: o Compozy escuta em 127.0.0.1:2123.
+    # Um container em bridge chegaria pelo gateway 172.x, onde ele nao responde.
+    network_mode: host
+
+    environment:
+      # Substituido no template pelo entrypoint da imagem. Trocar de rede: scripts/novo-ip.sh
+      IP_LAN: "${IP_LAN:?defina IP_LAN, ex: IP_LAN=192.168.0.173 docker compose up -d}"
+      # Garante que so IP_LAN seja substituido, e nao outras variaveis do ambiente.
+      NGINX_ENVSUBST_FILTER: "IP_LAN"
+
+    volumes:
+      - ./config/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      # So ca/nginx/ entra no container. ca/ca.key fica FORA: ela e' o direito de parear,
+      # e um nginx comprometido nao pode ganhar o poder de emitir acesso novo.
+      - ./ca/nginx:/etc/nginx/ca:ro
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

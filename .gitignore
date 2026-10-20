@@ -1,0 +1,13 @@
+# A CA inteira fica fora do git. ca/ca.key e' o direito de parear um aparelho;
+# os .p12 em ca/clientes/ sao credenciais de acesso.
+ca/
+
+# Defesa extra: nenhum material de chave ou certificado, venha de onde vier.
+*.key
+*.p12
+*.pfx
+*.pem
+*.crt
+*.csr
+*.srl
+.env

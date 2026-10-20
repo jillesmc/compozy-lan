@@ -1,0 +1,92 @@
+# Proxy de acesso local ao Compozy, com pareamento por certificado de cliente.
+#
+# ${IP_LAN} e' substituido pelo entrypoint da imagem oficial do nginx (recurso de templates).
+# Trocar de rede = rodar scripts/novo-ip.sh, que reemite o certificado e recria o container.
+
+# Websocket da UI e do terminal integrado.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    # No IP da LAN, NUNCA em 0.0.0.0: esta maquina tem docker0, dois bridges de Docker e virbr0.
+    listen ${IP_LAN}:443 ssl;
+    http2 on;
+
+    server_name _;
+
+    ssl_certificate     /etc/nginx/ca/server.crt;
+    ssl_certificate_key /etc/nginx/ca/server.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # ---- O PAREAMENTO ----
+    # Sem certificado assinado por esta CA, o handshake nao completa. Nao ha tela de login.
+    ssl_client_certificate /etc/nginx/ca/ca.crt;
+    ssl_crl                /etc/nginx/ca/crl.pem;
+    ssl_verify_client      on;
+    ssl_verify_depth       1;
+
+    # Sessao de agente sobe arquivo; sem isto o default de 1M corta anexo.
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass http://127.0.0.1:2123;
+
+        # ---- POR QUE Host E Origin VAO REESCRITOS PARA localhost ----
+        #
+        # O listener local do Compozy tem protecao anti-DNS-rebinding.
+        # internal/api/httpapi/middleware.go:183-195, requestTargetCompatible():
+        #
+        #     case boundSpec.loopback:  return requestSpec.loopback
+        #
+        # boundHost e' `http.host`, que vale "localhost". Logo, TODA requisicao de navegador
+        # cujo Host nao seja loopback leva 403 {"error":"origin not allowed"}. Foi isso que
+        # deixou a tela branca no celular: o index.html passava e todo /assets/*.js (modulo ES,
+        # que sempre viaja com Origin) tomava 403.
+        #
+        # O modo que aceita proxy existe, mas so nos listeners de gateway
+        # (server_setup.go:127 liga allowForwardedTarget com surfaceSet != SurfaceSetLocal),
+        # e gateway exige a extensao tailscale. Nao ha knob de proxy confiavel no config.
+        #
+        # Os tres itens abaixo andam JUNTOS. Mexer em um sozinho traz o 403 de volta:
+        #
+        #   Host   = localhost:2123         satisfaz requestTargetCompatible
+        #   Origin = http://localhost:2123  igual ao Host: satisfaz o CORS e tambem a checagem
+        #           Origin.Host == request.Host do websocket do terminal (terminal_ws.go:186-196)
+        #   SEM X-Forwarded-Proto           requestScheme() (middleware.go:217-231) PREFERE esse
+        #           header; mandando https, o Origin http deixa de casar e volta o 403
+        #
+        # A protecao dispensada e' contra rebinding de DNS num daemon de loopback, e ela assume
+        # que qualquer um alcanca a porta. Aqui nao alcanca: sem certificado de cliente nao se
+        # chega no nginx. E o Compozy segue em 127.0.0.1:2123, sem mudanca.
+        proxy_set_header Host   "localhost:2123";
+        proxy_set_header Origin "http://localhost:2123";
+
+        proxy_set_header X-Real-IP       $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        # Quem entrou, para aparecer no log de acesso.
+        proxy_set_header X-Client-Cert-CN $ssl_client_s_dn;
+
+        # O Compozy devolve Access-Control-Allow-Origin com o valor reescrito acima
+        # (http://localhost:2123). O navegador espera a origem REAL dele, entao a resposta
+        # e' corrigida na volta.
+        proxy_hide_header Access-Control-Allow-Origin;
+        add_header Access-Control-Allow-Origin "https://$http_host" always;
+
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # O default de 60s cortaria a conexao no meio de um agente trabalhando.
+        proxy_read_timeout  3600s;
+        proxy_send_timeout  3600s;
+
+        # A UI vive de streaming de eventos; com buffer ela trava.
+        proxy_buffering off;
+        proxy_cache     off;
+    }
+}

@@ -1,0 +1,76 @@
+# CA propria do acesso local ao Compozy.
+# Usada por scripts/parear.sh, scripts/revogar.sh e scripts/novo-ip.sh.
+# A chave desta CA e' o direito de parear um aparelho. Ela nunca sai desta maquina.
+
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+dir               = @CA_DIR@
+certs             = $dir
+new_certs_dir     = $dir/newcerts
+database          = $dir/index.txt
+serial            = $dir/serial
+crlnumber         = $dir/crlnumber
+# A CRL e o par do servidor vivem em ca/nginx/, que e' a UNICA pasta montada no container.
+crl               = $dir/nginx/crl.pem
+private_key       = $dir/ca.key
+certificate       = $dir/ca.crt
+
+default_md        = sha256
+default_days      = 3650
+default_crl_days  = 3650
+preserve          = no
+policy            = policy_solta
+unique_subject    = no
+copy_extensions   = none
+email_in_dn       = no
+rand_serial       = no
+
+# Solta de proposito: quem emite sou eu, no meu terminal. O controle esta na chave da CA,
+# nao em casar campos de subject.
+[ policy_solta ]
+commonName              = supplied
+countryName             = optional
+stateOrProvinceName     = optional
+organizationName        = optional
+organizationalUnitName  = optional
+
+[ req ]
+default_bits        = 4096
+default_md          = sha256
+distinguished_name  = req_dn
+prompt              = no
+string_mask         = utf8only
+
+[ req_dn ]
+CN = compozy-lan
+
+# ---- extensoes ----
+
+[ v3_ca ]
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always,issuer
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, digitalSignature, cRLSign, keyCertSign
+
+# Certificado do SERVIDOR. O IP entra como SAN via a variavel de ambiente SAN,
+# porque o IP muda quando a maquina troca de rede (ver scripts/novo-ip.sh).
+[ v3_servidor ]
+basicConstraints       = CA:FALSE
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid,issuer
+keyUsage               = critical, digitalSignature, keyEncipherment
+extendedKeyUsage       = serverAuth
+subjectAltName         = $ENV::SAN
+
+# Certificado de um APARELHO. E' isto que faz o pareamento.
+[ v3_cliente ]
+basicConstraints       = CA:FALSE
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid,issuer
+keyUsage               = critical, digitalSignature, keyEncipherment
+extendedKeyUsage       = clientAuth
+
+[ crl_ext ]
+authorityKeyIdentifier = keyid:always
