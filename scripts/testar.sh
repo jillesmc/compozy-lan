@@ -9,13 +9,22 @@ set -uo pipefail
 
 AQUI="$(cd "$(dirname "$0")/.." && pwd)"
 CA="$AQUI/ca"
-IP="$(grep -oP 'IP_LAN=\K.*' "$AQUI/.env" 2>/dev/null || echo 192.168.0.173)"
+# IP_LAN e' a lista de IPs configurados (scripts/novo-ip.sh). Os testes de rede usam o primeiro
+# que existe agora numa interface: em casa um, no trabalho outro.
+read -r -a IPS <<< "$(grep -oP '^IP_LAN="?\K[^"]*' "$AQUI/.env" 2>/dev/null || true)"
+IP=""
+for candidato in "${IPS[@]}"; do
+  if ip -4 -o addr show 2>/dev/null | grep -q " inet $candidato/"; then IP="$candidato"; break; fi
+done
 falhas=0
 
 ok()   { printf '  \033[32mOK\033[0m    %s\n' "$1"; }
 nok()  { printf '  \033[31mFALHA\033[0m %s\n' "$1"; falhas=$((falhas+1)); }
 
-echo "=== alvo: https://$IP ==="
+[ "${#IPS[@]}" -gt 0 ] || { echo "ERRO: nenhum IP configurado. Rode scripts/novo-ip.sh <ip> [<ip>...]"; exit 2; }
+[ -n "$IP" ] || { echo "ERRO: nenhum dos IPs configurados (${IPS[*]}) existe agora numa interface."; exit 2; }
+
+echo "=== configurados: ${IPS[*]}   |   alvo agora: https://$IP ==="
 echo
 
 echo "1. container no ar"
@@ -25,12 +34,13 @@ else
   nok "nginx parado"
 fi
 
-echo "2. o nginx escuta SO no IP da LAN"
-esc=$(timeout 30 ss -ltn 2>/dev/null | awk '$4 ~ /:443$/ {print $4}')
+echo "2. o nginx escuta SO nos IPs configurados"
+esc=$(timeout 30 ss -ltn 2>/dev/null | awk '$4 ~ /:443$/ {print $4}' | sort | tr '\n' ' ')
+esperado=$(printf '%s:443\n' "${IPS[@]}" | sort | tr '\n' ' ')
 case "$esc" in
-  "$IP:443") ok "$esc" ;;
-  "") nok "nada escutando em 443 (a regra do ufw ja foi aplicada?)" ;;
-  *) nok "escutando em $esc, esperado $IP:443" ;;
+  "$esperado") ok "${esc% }" ;;
+  "") nok "nada escutando em 443" ;;
+  *) nok "escutando em '${esc% }', esperado '${esperado% }' (falta ip_nonlocal_bind? ver README)" ;;
 esac
 
 echo "3. o Compozy continua em loopback"
@@ -84,12 +94,15 @@ if [ -f "$CA/clientes/teste.crt" ]; then
   fi
 fi
 
-echo "6. o certificado do servidor cobre o IP atual"
-if openssl x509 -in "$CA/nginx/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$IP"; then
-  ok "SAN tem $IP"
-else
-  nok "SAN nao cobre $IP. Rode: bash scripts/novo-ip.sh $IP"
-fi
+echo "6. o certificado do servidor cobre todos os IPs configurados"
+san=$(openssl x509 -in "$CA/nginx/server.crt" -noout -ext subjectAltName 2>/dev/null)
+for ip in "${IPS[@]}"; do
+  if printf '%s' "$san" | grep -q "IP Address:$ip\b"; then
+    ok "SAN tem $ip"
+  else
+    nok "SAN nao cobre $ip. Rode: bash scripts/novo-ip.sh ${IPS[*]}"
+  fi
+done
 
 echo "7. o Compozy nao foi afetado"
 if [ "$(timeout 30 systemctl --user is-active compozy 2>/dev/null)" = "active" ]; then

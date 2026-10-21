@@ -9,10 +9,11 @@ services:
     network_mode: host
 
     environment:
-      # Substituido no template pelo entrypoint da imagem. Trocar de rede: scripts/novo-ip.sh
-      IP_LAN: "${IP_LAN:?defina IP_LAN, ex: IP_LAN=192.168.0.173 docker compose up -d}"
-      # Garante que so IP_LAN seja substituido, e nao outras variaveis do ambiente.
-      NGINX_ENVSUBST_FILTER: "IP_LAN"
+      # Diretivas `listen`, uma por IP, escritas por scripts/novo-ip.sh e substituidas no
+      # template pelo entrypoint da imagem.
+      LISTEN: "${LISTEN:?rode scripts/novo-ip.sh <ip> [<ip>...] para gerar as diretivas listen}"
+      # Garante que so LISTEN seja substituido, e nao outras variaveis do ambiente.
+      NGINX_ENVSUBST_FILTER: "^LISTEN$"
 
     volumes:
       - ./config/default.conf.template:/etc/nginx/templates/default.conf.template:ro

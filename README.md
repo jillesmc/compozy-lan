@@ -42,8 +42,8 @@ Cada máquina tem a sua CA. Não copie `ca/` de outra: a `ca.key` é o direito d
 ```bash
 bash scripts/parear.sh celular-jilles    # libera um aparelho, gera o .p12 e a senha
 bash scripts/revogar.sh celular-antigo   # tira o acesso, vale na hora
-bash scripts/novo-ip.sh 192.168.1.50     # depois de trocar de rede
-bash scripts/testar.sh                   # confere tudo
+bash scripts/novo-ip.sh 10.42.0.1 192.168.0.173   # IPs de todas as redes onde a máquina fica
+bash scripts/testar.sh                   # confere tudo, no IP que estiver ativo agora
 ```
 
 Subir e derrubar:
@@ -71,26 +71,40 @@ Três coisas que valem saber antes:
 - **use o Chrome.** Firefox e DuckDuckGo baixam o certificado mas não acessam o keystore do Android
 - instalar o `.p12` **exige bloqueio de tela** configurado no aparelho
 
-## Trocar de rede
+## Várias redes, sem trocar nada
 
-O certificado do servidor carrega o IP no SAN. Quando a máquina muda de rede, o Chrome passa a
-recusar. Um comando resolve:
+O certificado do servidor carrega os IPs no SAN, e o nginx escuta em cada IP explicitamente.
+Passe **todos** os IPs das redes onde a máquina costuma estar, uma vez só:
 
 ```bash
-bash scripts/novo-ip.sh            # descobre o IP atual sozinho
+bash scripts/novo-ip.sh 10.42.0.1 192.168.0.173    # hotspot do trabalho + Wi-Fi de casa
 ```
 
-**O certificado do celular não muda.** O pareamento é permanente, só o endereço se move.
+A partir daí, trocar de rede não exige nada. O celular abre o IP da rede em que estiver.
 
-Em casa, vale reservar o IP por MAC no roteador e o problema some.
+**Pré-requisito no host, uma vez:** o nginx precisa escutar num IP que não existe naquele momento
+(em casa o IP do hotspot não existe, e vice-versa). O Linux só permite isso com:
+
+```bash
+echo 'net.ipv4.ip_nonlocal_bind = 1' | sudo tee /etc/sysctl.d/60-compozy-lan.conf
+sudo sysctl -p /etc/sysctl.d/60-compozy-lan.conf
+```
+
+Sem isso, o nginx falha com `bind() ... (99: Address not available)` e fica reiniciando até
+todos os IPs existirem. Com um IP só, o sysctl não é necessário.
+
+**O certificado do celular não muda.** O pareamento é permanente, só os endereços se movem.
+Para incluir uma rede nova, rode o `novo-ip.sh` de novo com a lista completa. Vale reservar o IP
+por MAC no roteador, para o IP de cada rede não mudar.
 
 ## Firewall
 
-O `ufw` está ativo, então a porta precisa de uma regra. Sem ela nada funciona e parece que o
-projeto quebrou:
+O `ufw` está ativo, então a porta precisa de uma regra **por rede**. Sem ela nada funciona e
+parece que o projeto quebrou:
 
 ```bash
-sudo ufw allow from 192.168.0.0/24 to any port 443 proto tcp
+sudo ufw allow from 10.42.0.0/24 to any port 443 proto tcp     # hotspot
+sudo ufw allow from 192.168.0.0/24 to any port 443 proto tcp   # casa
 ```
 
 A faixa importa. `ufw allow 443` sozinho abriria para qualquer origem que chegue na interface.
@@ -103,7 +117,7 @@ A faixa importa. `ufw allow 443` sozinho abriria para qualquer origem que chegue
 | `ca/ca.crt` | a âncora de confiança. Esta sim vai para o celular |
 | `ca/nginx/` | a **única** pasta montada no container: cert do servidor, `ca.crt` e a CRL |
 | `ca/clientes/` | um certificado por aparelho pareado |
-| `.env` | só o `IP_LAN` atual, escrito pelo `novo-ip.sh` |
+| `.env` | `IP_LAN` (lista de IPs) e `LISTEN` (as diretivas do nginx), escritos pelo `novo-ip.sh` |
 
 `ca/` inteiro e `.env` estão no `.gitignore`.
 

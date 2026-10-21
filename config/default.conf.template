@@ -10,8 +10,9 @@ map $http_upgrade $connection_upgrade {
 }
 
 server {
-    # No IP da LAN, NUNCA em 0.0.0.0: esta maquina tem docker0, dois bridges de Docker e virbr0.
-    listen ${IP_LAN}:443 ssl;
+    # Um `listen` por IP de LAN (casa, trabalho, hotspot), gerados por scripts/novo-ip.sh.
+    # NUNCA em 0.0.0.0: esta maquina tem docker0, dois bridges de Docker e virbr0.
+    ${LISTEN}
     http2 on;
 
     server_name _;
