@@ -4,15 +4,17 @@
 # Sem este arquivo instalado, o aparelho nao completa nem o handshake TLS. Nao existe
 # tela de login para tentar adivinhar.
 #
-#   bash scripts/parear.sh celular-jilles
-#   bash scripts/parear.sh notebook-trabalho
+# O nome e' o que o Chrome mostra na tela de escolher certificado.
+#
+#   bash scripts/parear.sh compozy
+#   bash scripts/parear.sh compozy-tablet
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "$0")/.." && pwd)"
 CA="$AQUI/ca"
 NOME="${1:-}"
 
-[ -n "$NOME" ] || { echo "uso: bash $0 <nome-do-aparelho>    (ex: celular-jilles)"; exit 2; }
+[ -n "$NOME" ] || { echo "uso: bash $0 <nome-do-aparelho>    (ex: compozy)"; exit 2; }
 [ -f "$CA/ca.key" ] || { echo "ERRO: a CA de cliente nao esta nesta maquina. Pareie na principal (ou rode scripts/criar-ca.sh numa instalacao nova)."; exit 3; }
 
 case "$NOME" in
@@ -42,7 +44,7 @@ openssl ca -batch -config "$CA/openssl.cnf" -extensions v3_cliente \
 # a cifra AES-256-CBC que o OpenSSL 3 usa por padrao.
 openssl pkcs12 -export -legacy \
   -inkey "$DEST.key" -in "$DEST.crt" -certfile "$CA/ca.crt" \
-  -name "Compozy ($NOME)" -passout "pass:$SENHA" -out "$DEST.p12"
+  -name "$NOME" -passout "pass:$SENHA" -out "$DEST.p12"
 
 rm -f "$DEST.csr"
 chmod 600 "$DEST.key" "$DEST.p12"

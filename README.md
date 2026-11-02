@@ -104,7 +104,7 @@ copie a `crl.pem` nova para a secundária e dê `docker exec compozy-lan nginx -
 ## Uso
 
 ```bash
-bash scripts/parear.sh celular-jilles    # libera um aparelho, gera o .p12 e a senha
+bash scripts/parear.sh compozy           # libera um aparelho, gera o .p12 e a senha
 bash scripts/revogar.sh celular-antigo   # tira o acesso, vale na hora (copie a CRL para a outra)
 bash scripts/emitir-servidor.sh          # na mão; normalmente quem chama é o NetworkManager
 bash scripts/testar.sh                   # confere tudo, no IP que estiver ativo agora
