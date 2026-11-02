@@ -62,16 +62,10 @@ máquina recebeu: em casa o do roteador, no hotspot sempre `https://10.42.0.1`.
 O hotspot (`jilles-hotspot`, `ipv4.method shared`) usa a mesma `wlp4s0` em modo AP, então já está
 coberto. O cabo fica de fora de propósito: na máquina da empresa ele é a rede corporativa.
 
-As interfaces vêm do `nmcli` (todas as do tipo `wifi`). **Máquina em que o celular chega pelo
-cabo** (cabo e celular no mesmo roteador): liste as interfaces no arquivo `interfaces`, na raiz.
-Ele fica fora do git e vale também para o gancho do NetworkManager:
-
-```bash
-echo "enp3s0 wlo1" > interfaces          # nomes de `nmcli device`
-bash scripts/emitir-servidor.sh --forcar
-```
-
-O `ufw` dessa máquina precisa das mesmas regras também na interface do cabo (seção Firewall).
+As interfaces vêm do arquivo versionado [`interfaces`](interfaces), uma lista única para as duas
+máquinas: cada uma usa as que existem nela e ignora as outras. Hoje: `wlp4s0` (empresa) e
+`enp131s0` + `wlan0` (pessoal, onde o celular também chega pelo cabo). Interface nova = incluir lá,
+rodar `bash scripts/emitir-servidor.sh` e liberar a interface no `ufw` da máquina dela.
 
 ## Instalar na máquina principal
 
@@ -152,13 +146,18 @@ Usuário**. Ela pode ser removida: o servidor não usa mais, e ela não tem rest
 
 O nginx escuta em `0.0.0.0`, o que inclui o cabo, a VPN corporativa (`sta0`) e as bridges do
 Docker. **Quem fecha essas é o `ufw`**, com a política padrão `deny (incoming)` e a porta liberada
-só na Wi-Fi, só de faixa privada (`network_mode: host` passa pela chain INPUT, então o `ufw` vale):
+só nas interfaces de `interfaces` que existem na máquina, só de faixa privada (`network_mode: host`
+passa pela chain INPUT, então o `ufw` vale). Rode em cada máquina; as interfaces que não existem
+nela são puladas:
 
 ```bash
 sudo ufw status verbose | grep Default    # tem que mostrar deny (incoming)
-sudo ufw allow in on wlp4s0 from 192.168.0.0/16 to any port 443 proto tcp
-sudo ufw allow in on wlp4s0 from 172.16.0.0/12  to any port 443 proto tcp
-sudo ufw allow in on wlp4s0 from 10.0.0.0/8     to any port 443 proto tcp
+for i in $(sed 's/#.*//' interfaces); do
+  ip link show "$i" >/dev/null 2>&1 || continue
+  for faixa in 192.168.0.0/16 172.16.0.0/12 10.0.0.0/8; do
+    sudo ufw allow in on "$i" from "$faixa" to any port 443 proto tcp
+  done
+done
 ```
 
 `ufw allow 443` sozinho abriria a porta em todas as interfaces, para qualquer origem.

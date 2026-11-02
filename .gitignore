@@ -12,6 +12,3 @@ ca-servidor/
 *.csr
 *.srl
 .env
-
-# Interfaces desta maquina (scripts/lib.sh). Cada maquina tem as suas.
-interfaces

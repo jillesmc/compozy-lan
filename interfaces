@@ -1,0 +1,10 @@
+# Interfaces por onde o celular chega, de TODAS as maquinas (scripts/lib.sh).
+# Cada maquina usa as que existem nela; as outras nao tem IP e sao ignoradas.
+# Nome novo aqui = rodar scripts/emitir-servidor.sh e liberar a interface no ufw (README, Firewall).
+
+# empresa: Wi-Fi e hotspot (10.42.0.1). O cabo (enp5s0) fica de fora: e' a rede corporativa.
+wlp4s0
+
+# pessoal (egide): cabo e Wi-Fi
+enp131s0
+wlan0
