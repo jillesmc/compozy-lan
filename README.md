@@ -60,10 +60,18 @@ Leva menos de um segundo. Se os IPs não mudaram, não faz nada. No celular, abr
 máquina recebeu: em casa o do roteador, no hotspot sempre `https://10.42.0.1`.
 
 O hotspot (`jilles-hotspot`, `ipv4.method shared`) usa a mesma `wlp4s0` em modo AP, então já está
-coberto. O cabo fica de fora de propósito: o celular nunca chega por ele.
+coberto. O cabo fica de fora de propósito: na máquina da empresa ele é a rede corporativa.
 
-As interfaces vêm do `nmcli` (todas as do tipo `wifi`). Para trocar:
-`COMPOZY_LAN_IFACES="wlp4s0 outra" bash scripts/emitir-servidor.sh`.
+As interfaces vêm do `nmcli` (todas as do tipo `wifi`). **Máquina em que o celular chega pelo
+cabo** (cabo e celular no mesmo roteador): liste as interfaces no arquivo `interfaces`, na raiz.
+Ele fica fora do git e vale também para o gancho do NetworkManager:
+
+```bash
+echo "enp3s0 wlo1" > interfaces          # nomes de `nmcli device`
+bash scripts/emitir-servidor.sh --forcar
+```
+
+O `ufw` dessa máquina precisa das mesmas regras também na interface do cabo (seção Firewall).
 
 ## Instalar na máquina principal
 
