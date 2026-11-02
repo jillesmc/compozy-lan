@@ -8,75 +8,67 @@
 set -uo pipefail
 
 AQUI="$(cd "$(dirname "$0")/.." && pwd)"
+source "$AQUI/scripts/lib.sh"
 CA="$AQUI/ca"
-# IP_LAN e' a lista de IPs configurados (scripts/novo-ip.sh). Os testes de rede usam o primeiro
-# que existe agora numa interface: em casa um, no trabalho outro.
-read -r -a IPS <<< "$(grep -oP '^IP_LAN="?\K[^"]*' "$AQUI/.env" 2>/dev/null || true)"
-IP=""
-for candidato in "${IPS[@]}"; do
-  if ip -4 -o addr show 2>/dev/null | grep -q " inet $candidato/"; then IP="$candidato"; break; fi
-done
+SCA="$AQUI/ca-servidor"
+CLI="$CA/clientes/teste"
+# Os testes HTTPS usam o IP da Wi-Fi que existe agora; sem Wi-Fi, loopback (o cert tambem cobre).
+read -r -a IPS <<< "$(ips_lan | tr '\n' ' ')"
+IP="${IPS[0]:-127.0.0.1}"
 falhas=0
 
 ok()   { printf '  \033[32mOK\033[0m    %s\n' "$1"; }
 nok()  { printf '  \033[31mFALHA\033[0m %s\n' "$1"; falhas=$((falhas+1)); }
 
-[ "${#IPS[@]}" -gt 0 ] || { echo "ERRO: nenhum IP configurado. Rode scripts/novo-ip.sh <ip> [<ip>...]"; exit 2; }
-[ -n "$IP" ] || { echo "ERRO: nenhum dos IPs configurados (${IPS[*]}) existe agora numa interface."; exit 2; }
+[ -f "$SCA/ca.crt" ] || { echo "ERRO: CA de servidor nao existe. Rode scripts/criar-ca-servidor.sh"; exit 2; }
 
-echo "=== configurados: ${IPS[*]}   |   alvo agora: https://$IP ==="
+echo "=== interfaces: $(ifaces_lan | tr '\n' ' ')  |  IPs: ${IPS[*]:-nenhum}  |  alvo: https://$IP ==="
 echo
 
 echo "1. container no ar"
-if (cd "$AQUI" && timeout 60 docker compose ps --status running 2>/dev/null | grep -q compozy-lan); then
+if [ "$(timeout 30 docker inspect -f '{{.State.Running}}' compozy-lan 2>/dev/null)" = "true" ]; then
   ok "nginx rodando"
 else
   nok "nginx parado"
 fi
 
-echo "2. o nginx escuta SO nos IPs configurados"
-esc=$(timeout 30 ss -ltn 2>/dev/null | awk '$4 ~ /:443$/ {print $4}' | sort | tr '\n' ' ')
-esperado=$(printf '%s:443\n' "${IPS[@]}" | sort | tr '\n' ' ')
-case "$esc" in
-  "$esperado") ok "${esc% }" ;;
-  "") nok "nada escutando em 443" ;;
-  *) nok "escutando em '${esc% }', esperado '${esperado% }' (falta ip_nonlocal_bind? ver README)" ;;
-esac
+echo "2. o nginx escuta em todas as interfaces (o ufw filtra)"
+esc=$(timeout 30 ss -ltn 2>/dev/null | awk '$4 ~ /:443$/ {print $4}' | sort -u | tr '\n' ' ')
+if [ "${esc% }" = "0.0.0.0:443" ]; then ok "0.0.0.0:443"; else nok "esperado 0.0.0.0:443, achei '${esc% }'"; fi
 
 echo "3. o Compozy continua em loopback"
 lo=$(timeout 30 ss -ltn 2>/dev/null | awk '$4 ~ /:2123$/ {print $4}')
 if [ "$lo" = "127.0.0.1:2123" ]; then ok "$lo"; else nok "esperado 127.0.0.1:2123, achei '$lo'"; fi
 
 echo "4. SEM certificado de cliente: tem que recusar   <- o teste que vale"
-codigo=$(timeout 60 curl -sS -o /dev/null -w '%{http_code}' --cacert "$CA/ca.crt" "https://$IP/" 2>/dev/null)
+codigo=$(timeout 60 curl -sS -o /dev/null -w '%{http_code}' --cacert "$SCA/ca.crt" "https://$IP/" 2>/dev/null)
 case "$codigo" in
   400|496|000) ok "recusado (http=$codigo, nginx barrou antes de chegar no Compozy)" ;;
   200) nok "ENTROU SEM CERTIFICADO. O pareamento nao esta valendo." ;;
   *) nok "resposta inesperada: http=$codigo" ;;
 esac
 
-echo "5. COM certificado de cliente: tem que entrar"
-if [ -f "$CA/clientes/teste.crt" ]; then
+echo "5. COM certificado de cliente: tem que entrar (e o celular confia no servidor)"
+if [ -f "$CLI.crt" ]; then
+  # --cacert com a CA de servidor: se isto passa, o Chrome com essa CA instalada tambem aceita o IP.
   codigo=$(timeout 60 curl -sS -o /dev/null -w '%{http_code}' \
-    --cacert "$CA/ca.crt" --cert "$CA/clientes/teste.crt" --key "$CA/clientes/teste.key" \
-    "https://$IP/" 2>/dev/null)
+    --cacert "$SCA/ca.crt" --cert "$CLI.crt" --key "$CLI.key" "https://$IP/" 2>/dev/null)
   if [ "$codigo" = "200" ]; then ok "http=200, a UI do Compozy respondeu"; else nok "http=$codigo"; fi
 else
-  echo "       pulado: nao existe o aparelho 'teste'. Crie com: bash scripts/parear.sh teste"
+  echo "       pulado: nao existe o aparelho 'teste' (normal na maquina secundaria)."
 fi
 
 echo "5b. asset de UI com header Origin, como o navegador do celular manda"
 # Este e' o teste da tela branca. O index.html passa mesmo quebrado; quem revela o
 # problema e' um /assets/*.js, que e' modulo ES e sempre viaja com Origin.
-if [ -f "$CA/clientes/teste.crt" ]; then
-  ASSET=$(timeout 60 curl -s --cacert "$CA/ca.crt" \
-    --cert "$CA/clientes/teste.crt" --key "$CA/clientes/teste.key" "https://$IP/" \
+if [ -f "$CLI.crt" ]; then
+  ASSET=$(timeout 60 curl -s --cacert "$SCA/ca.crt" --cert "$CLI.crt" --key "$CLI.key" "https://$IP/" \
     | grep -o '/assets/[a-zA-Z0-9_.-]*\.js' | head -1)
   if [ -z "$ASSET" ]; then
     nok "nao achei nenhum /assets/*.js no index; a pagina raiz veio vazia?"
   else
     resp=$(timeout 60 curl -s -o /dev/null -w '%{http_code} %{header_json}' \
-      --cacert "$CA/ca.crt" --cert "$CA/clientes/teste.crt" --key "$CA/clientes/teste.key" \
+      --cacert "$SCA/ca.crt" --cert "$CLI.crt" --key "$CLI.key" \
       -H "Origin: https://$IP" -H 'Sec-Fetch-Site: same-origin' -H 'Sec-Fetch-Dest: script' \
       "https://$IP$ASSET" 2>/dev/null)
     codigo="${resp%% *}"
@@ -94,22 +86,32 @@ if [ -f "$CA/clientes/teste.crt" ]; then
   fi
 fi
 
-echo "6. o certificado do servidor cobre todos os IPs configurados"
+echo "6. o certificado do servidor cobre os IPs atuais"
 san=$(openssl x509 -in "$CA/nginx/server.crt" -noout -ext subjectAltName 2>/dev/null)
 for ip in "${IPS[@]}"; do
   if printf '%s' "$san" | grep -q "IP Address:$ip\b"; then
     ok "SAN tem $ip"
   else
-    nok "SAN nao cobre $ip. Rode: bash scripts/novo-ip.sh ${IPS[*]}"
+    nok "SAN nao cobre $ip. Rode: bash scripts/emitir-servidor.sh (o gancho do NetworkManager esta instalado?)"
   fi
 done
 
-echo "7. o Compozy nao foi afetado"
-if [ "$(timeout 30 systemctl --user is-active compozy 2>/dev/null)" = "active" ]; then
-  ok "compozy.service active"
+echo "7. a CA de servidor NAO consegue assinar IP publico (nameConstraints)"
+# Assina um certificado para 8.8.8.8 e confere que a cadeia e' recusada. Se aceitar, uma chave
+# vazada de ca-servidor/ serviria para se passar por qualquer IP no celular.
+tmp=$(mktemp -d)
+openssl req -new -noenc -newkey ec -pkeyopt ec_paramgen_curve:P-256 -config <(printf '%s' "$OPENSSL_MIN") \
+  -subj /CN=prova -keyout "$tmp/k" -out "$tmp/csr" 2>/dev/null
+openssl x509 -req -in "$tmp/csr" -CA "$SCA/ca.crt" -CAkey "$SCA/ca.key" -set_serial 1 -days 1 \
+  -extfile <(echo "subjectAltName = IP:8.8.8.8") -out "$tmp/crt" 2>/dev/null
+# Em variavel: com pipefail, o exit != 0 do verify (o esperado) derrubaria o if.
+veredito=$(openssl verify -CAfile "$SCA/ca.crt" "$tmp/crt" 2>&1)
+if printf '%s' "$veredito" | grep -q "permitted subtree violation"; then
+  ok "8.8.8.8 recusado: permitted subtree violation"
 else
-  nok "compozy.service nao esta active"
+  nok "a CA assinou 8.8.8.8 e a cadeia passou"
 fi
+rm -rf "$tmp"
 
 echo
 if [ "$falhas" -eq 0 ]; then

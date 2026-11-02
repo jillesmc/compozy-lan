@@ -1,17 +1,21 @@
 # compozy-lan
 
-Acesso ao CompozyOS pelo celular, **na rede local**, só para dispositivos pareados.
+Acesso ao CompozyOS pelo celular, **na rede local**, só para dispositivos pareados. Um único
+certificado no celular abre o Compozy de mais de uma máquina, em qualquer Wi-Fi, sem reemitir nada
+quando o IP muda.
 
 O Compozy continua escutando em `127.0.0.1:2123`, sem nenhuma mudança. Quem escuta na LAN é um
 nginx, e ele só responde para quem apresentar um certificado emitido aqui.
 
 ```
-celular Android (certificado no keychain)
-   |   https://192.168.0.173
+celular Android (1 .p12 + 1 CA de servidor)
+   |   https://<IP que a Wi-Fi da máquina recebeu>
    v
-nginx   192.168.0.173:443    ssl_verify_client on
+ufw      443 só na Wi-Fi, só de faixa privada
    v
-Compozy 127.0.0.1:2123       (intacto)
+nginx    0.0.0.0:443    ssl_verify_client on
+   v
+Compozy  127.0.0.1:2123       (intacto)
 ```
 
 ## Por que certificado e não senha
@@ -23,27 +27,88 @@ qualquer coisa para o Compozy. É isso que faz o papel de "pareamento de disposi
 WebAuthn proíbe IP. E a Authelia inteira precisa de domínio, porque o cookie de sessão dela usa o
 atributo `domain`, que não aceita endereço IP. Sem domínio, as duas caem.
 
-## Instalar numa máquina nova
+## Duas CAs, cada uma com um trabalho
 
-O repositório traz só o gerador. A CA, os certificados e o `.env` são criados localmente e nunca
-entram no git.
+| | CA de cliente (`ca/`) | CA de servidor (`ca-servidor/`) |
+|---|---|---|
+| assina | o certificado de cada aparelho (`.p12`) | o certificado do nginx |
+| a chave fica | **só na máquina principal** | nas duas máquinas |
+| no celular | nada (o `.p12` já carrega o necessário) | `ca.crt` como **Certificado CA**, uma vez |
+| se a chave vazar | quem tiver emite acesso | só emite certificado para IP privado |
+
+**Por que separar:** o certificado do servidor precisa ser reemitido sozinho a cada rede nova,
+então a chave que o assina fica disponível sem interação, e nas duas máquinas. A chave que pareia
+aparelhos não pode ter essa exposição.
+
+**Por que a CA de servidor aceita qualquer IP privado:** o SAN de um certificado só aceita IP por
+IP; não existe certificado de servidor "para uma faixa". O único lugar do X.509 que aceita faixa
+é a extensão *Name Constraints* da CA. A CA de servidor é restrita a `10/8`, `172.16/12`,
+`192.168/16` e loopback, e a máquina emite para si um certificado com o IP de agora, a cada rede.
+O `testar.sh` prova a restrição (teste 7): um certificado para `8.8.8.8` assinado por ela é recusado.
+
+## Várias redes, sem trocar nada
+
+```
+NetworkManager: interface ganhou IP (Wi-Fi nova, ou hotspot subiu)
+   v
+/etc/NetworkManager/dispatcher.d/90-compozy-lan   (roda como root, baixa para o seu usuário)
+   v
+scripts/emitir-servidor.sh   reemite o cert com os IPs da Wi-Fi agora, e dá reload no nginx
+```
+
+Leva menos de um segundo. Se os IPs não mudaram, não faz nada. No celular, abra o IP que a
+máquina recebeu: em casa o do roteador, no hotspot sempre `https://10.42.0.1`.
+
+O hotspot (`jilles-hotspot`, `ipv4.method shared`) usa a mesma `wlp4s0` em modo AP, então já está
+coberto. O cabo fica de fora de propósito: o celular nunca chega por ele.
+
+As interfaces vêm do `nmcli` (todas as do tipo `wifi`). Para trocar:
+`COMPOZY_LAN_IFACES="wlp4s0 outra" bash scripts/emitir-servidor.sh`.
+
+## Instalar na máquina principal
+
+O repositório traz só o gerador. As CAs e os certificados são criados localmente e nunca entram
+no git.
 
 ```bash
-bash scripts/criar-ca.sh [ip]     # gera ca/openssl.cnf a partir do template, a CA e o cert do servidor
-sudo ufw allow from <subrede>/24 to any port 443 proto tcp
+bash scripts/criar-ca.sh             # CA de cliente (pareamento)
+bash scripts/criar-ca-servidor.sh    # CA de servidor + primeiro certificado do nginx
+bash scripts/instalar-dispatcher.sh  # gera o gancho e mostra o `sudo install` para rodar
 docker compose up -d
 bash scripts/parear.sh <aparelho>
 ```
 
-Cada máquina tem a sua CA. Não copie `ca/` de outra: a `ca.key` é o direito de parear.
+E as regras de firewall (seção abaixo).
+
+## Duas máquinas
+
+A segunda máquina **valida** aparelhos, mas não pareia. Ela recebe da principal:
+
+```bash
+# na secundária, dentro do compozy-lan clonado
+mkdir -p ca/nginx
+scp principal:<compozy-lan>/ca/nginx/ca.crt  ca/nginx/ca.crt     # valida o .p12
+scp principal:<compozy-lan>/ca/nginx/crl.pem ca/nginx/crl.pem    # revogações
+scp -r principal:<compozy-lan>/ca-servidor .                     # emite o próprio cert
+chmod 700 ca-servidor && chmod 600 ca-servidor/ca.key
+
+bash scripts/emitir-servidor.sh --forcar
+bash scripts/instalar-dispatcher.sh   # e rode o `sudo install` que ele mostrar
+docker compose up -d
+```
+
+Não rode `criar-ca.sh` lá: uma CA de cliente nova faria o celular parar de entrar (o script
+recusa se já existir `ca/nginx/ca.crt`). Parear e revogar só na principal; depois de revogar,
+copie a `crl.pem` nova para a secundária e dê `docker exec compozy-lan nginx -s reload`.
 
 ## Uso
 
 ```bash
 bash scripts/parear.sh celular-jilles    # libera um aparelho, gera o .p12 e a senha
-bash scripts/revogar.sh celular-antigo   # tira o acesso, vale na hora
-bash scripts/novo-ip.sh 10.42.0.1 192.168.0.173   # IPs de todas as redes onde a máquina fica
+bash scripts/revogar.sh celular-antigo   # tira o acesso, vale na hora (copie a CRL para a outra)
+bash scripts/emitir-servidor.sh          # na mão; normalmente quem chama é o NetworkManager
 bash scripts/testar.sh                   # confere tudo, no IP que estiver ativo agora
+journalctl -t compozy-lan -n 20          # o que o gancho do NetworkManager fez
 ```
 
 Subir e derrubar:
@@ -59,7 +124,7 @@ docker compose down
 
 | arquivo | onde | para quê |
 |---|---|---|
-| `ca/ca.crt` | Instalar um certificado > **Certificado CA** | o celular confiar no servidor |
+| `ca-servidor/ca.crt` | Instalar um certificado > **Certificado CA** | o celular confiar no servidor, em qualquer IP privado |
 | `ca/clientes/<nome>.p12` | Instalar um certificado > **Certificado de usuário de VPN e app** | **o pareamento** |
 
 Caminho no aparelho: **Configurações > Segurança e privacidade > Mais config. de segurança >
@@ -71,72 +136,55 @@ Três coisas que valem saber antes:
 - **use o Chrome.** Firefox e DuckDuckGo baixam o certificado mas não acessam o keystore do Android
 - instalar o `.p12` **exige bloqueio de tela** configurado no aparelho
 
-## Várias redes, sem trocar nada
-
-O certificado do servidor carrega os IPs no SAN, e o nginx escuta em cada IP explicitamente.
-Passe **todos** os IPs das redes onde a máquina costuma estar, uma vez só:
-
-```bash
-bash scripts/novo-ip.sh 10.42.0.1 192.168.0.173    # hotspot do trabalho + Wi-Fi de casa
-```
-
-A partir daí, trocar de rede não exige nada. O celular abre o IP da rede em que estiver.
-
-**Pré-requisito no host, uma vez:** o nginx precisa escutar num IP que não existe naquele momento
-(em casa o IP do hotspot não existe, e vice-versa). O Linux só permite isso com:
-
-```bash
-echo 'net.ipv4.ip_nonlocal_bind = 1' | sudo tee /etc/sysctl.d/60-compozy-lan.conf
-sudo sysctl -p /etc/sysctl.d/60-compozy-lan.conf
-```
-
-Sem isso, o nginx falha com `bind() ... (99: Address not available)` e fica reiniciando até
-todos os IPs existirem. Com um IP só, o sysctl não é necessário.
-
-**O certificado do celular não muda.** O pareamento é permanente, só os endereços se movem.
-Para incluir uma rede nova, rode o `novo-ip.sh` de novo com a lista completa. Vale reservar o IP
-por MAC no roteador, para o IP de cada rede não mudar.
+Quem instalou antes da CA de servidor tem a antiga `Compozy LAN CA` em **Credenciais confiáveis >
+Usuário**. Ela pode ser removida: o servidor não usa mais, e ela não tem restrição de faixa. O
+`.p12` continua valendo.
 
 ## Firewall
 
-O `ufw` está ativo, então a porta precisa de uma regra **por rede**. Sem ela nada funciona e
-parece que o projeto quebrou:
+O nginx escuta em `0.0.0.0`, o que inclui o cabo, a VPN corporativa (`sta0`) e as bridges do
+Docker. **Quem fecha essas é o `ufw`**, com a política padrão `deny (incoming)` e a porta liberada
+só na Wi-Fi, só de faixa privada (`network_mode: host` passa pela chain INPUT, então o `ufw` vale):
 
 ```bash
-sudo ufw allow from 10.42.0.0/24 to any port 443 proto tcp     # hotspot
-sudo ufw allow from 192.168.0.0/24 to any port 443 proto tcp   # casa
+sudo ufw status verbose | grep Default    # tem que mostrar deny (incoming)
+sudo ufw allow in on wlp4s0 from 192.168.0.0/16 to any port 443 proto tcp
+sudo ufw allow in on wlp4s0 from 172.16.0.0/12  to any port 443 proto tcp
+sudo ufw allow in on wlp4s0 from 10.0.0.0/8     to any port 443 proto tcp
 ```
 
-A faixa importa. `ufw allow 443` sozinho abriria para qualquer origem que chegue na interface.
+`ufw allow 443` sozinho abriria a porta em todas as interfaces, para qualquer origem.
 
 ## Arquivos
 
 | | |
 |---|---|
-| `ca/ca.key` | **o direito de parear.** `chmod 600`, nunca sai desta máquina, nunca vai para o celular |
-| `ca/ca.crt` | a âncora de confiança. Esta sim vai para o celular |
-| `ca/nginx/` | a **única** pasta montada no container: cert do servidor, `ca.crt` e a CRL |
-| `ca/clientes/` | um certificado por aparelho pareado |
-| `.env` | `IP_LAN` (lista de IPs) e `LISTEN` (as diretivas do nginx), escritos pelo `novo-ip.sh` |
+| `ca/ca.key` | **o direito de parear.** `chmod 600`, só na principal, nunca vai para o celular |
+| `ca/clientes/` | um certificado por aparelho pareado. O `teste` é usado pelo `testar.sh` |
+| `ca/nginx/` | a **única** pasta montada no container: cert do servidor, `ca.crt` de cliente e a CRL |
+| `ca-servidor/ca.key` | assina o cert do servidor. Nas duas máquinas, restrita a IP privado |
+| `ca-servidor/ca.crt` | vai para o celular como Certificado CA |
+| `ca-servidor/90-compozy-lan` | o gancho gerado por `instalar-dispatcher.sh`, antes do `sudo install` |
 
-`ca/` inteiro e `.env` estão no `.gitignore`.
+`ca/` e `ca-servidor/` estão no `.gitignore`.
 
 ## Detalhes que não são preferência, são necessidade
 
 **`Host` e `Origin` são reescritos para `localhost:2123`, e `X-Forwarded-Proto` não é enviado.**
-Os três andam juntos; mexer em um só traz de volta o `403 {"error":"origin not allowed"}`, cujo
+Mexer em Host ou Origin isoladamente traz de volta o `403 {"error":"origin not allowed"}`, cujo
 sintoma é **tela branca no celular**: o `index.html` passa e todo `/assets/*.js` falha.
 
-A causa está em `internal/api/httpapi/middleware.go:183-195`. O listener local tem proteção
-anti-DNS-rebinding e exige que o `Host` da requisição seja loopback, porque `http.host` vale
-`localhost`. O modo que aceita proxy existe, mas só nos listeners de gateway
-(`server_setup.go:127`), e gateway exige a extensão Tailscale. Não há knob de proxy confiável.
+A causa está em `requestTargetCompatible()` (`internal/api/httpapi/middleware.go`). O listener
+local tem proteção anti-DNS-rebinding e exige que o `Host` da requisição seja loopback, porque
+`http.host` vale `localhost`. O modo que aceita proxy existe, mas só nos listeners de gateway
+(`allowForwardedTarget`), e gateway exige a extensão Tailscale. Não há knob de proxy confiável.
 
 Reescrever **os dois** também satisfaz o websocket do terminal, que compara
-`Origin.Host == request.Host` (`internal/api/core/terminal_ws.go:186-196`).
+`Origin.Host == request.Host` (`terminalOriginAllowed`, em `internal/api/core/terminal_ws.go`).
 
-E `X-Forwarded-Proto` fica de fora porque `requestScheme()` (`middleware.go:217-231`) prefere esse
-header: mandando `https`, o `Origin` `http` deixaria de casar.
+`X-Forwarded-Proto`: `requestSchemeForTarget()` só lê esse header em listener de gateway, então
+hoje ele seria ignorado. Fica de fora para que uma mudança futura no Compozy não troque o esquema
+para `https` e deixe o `Origin` `http` sem casar.
 
 A proteção dispensada assume que qualquer um alcança a porta. Aqui não alcança: sem certificado de
 cliente não se chega no nginx, e o Compozy segue em `127.0.0.1:2123`.
@@ -144,8 +192,8 @@ cliente não se chega no nginx, e o Compozy segue em `127.0.0.1:2123`.
 **`network_mode: host`.** O Compozy escuta em `127.0.0.1`. Um container em bridge chegaria pelo
 gateway `172.x`, onde ele não responde.
 
-**`listen` no IP, nunca em `0.0.0.0`.** Esta máquina tem cinco interfaces, quatro delas de Docker
-e de VM.
+**`listen 443` em todas as interfaces.** É o que deixa qualquer IP novo funcionar sem recriar o
+container. O preço é depender do `ufw` para fechar o resto (seção Firewall).
 
 **`proxy_read_timeout 3600s` e `proxy_buffering off`.** A UI vive de streaming de eventos e o
 default de 60s cortaria a conexão no meio de um agente trabalhando.

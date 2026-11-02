@@ -12,12 +12,8 @@ AQUI="$(cd "$(dirname "$0")/.." && pwd)"
 CA="$AQUI/ca"
 NOME="${1:-}"
 
-# O openssl.cnf referencia $ENV::SAN na secao do servidor e o OpenSSL le o arquivo inteiro.
-# Certificado de cliente nao usa SAN; isto so evita "variable has no value".
-export SAN="${SAN:-DNS:nao-usado}"
-
 [ -n "$NOME" ] || { echo "uso: bash $0 <nome-do-aparelho>    (ex: celular-jilles)"; exit 2; }
-[ -f "$CA/ca.key" ] || { echo "ERRO: CA nao existe. Rode scripts/criar-ca.sh primeiro."; exit 3; }
+[ -f "$CA/ca.key" ] || { echo "ERRO: a CA de cliente nao esta nesta maquina. Pareie na principal (ou rode scripts/criar-ca.sh numa instalacao nova)."; exit 3; }
 
 case "$NOME" in
   *[!a-zA-Z0-9_-]*) echo "ERRO: use so letras, numeros, hifen e underline no nome."; exit 2 ;;
@@ -60,7 +56,7 @@ Aparelho '$NOME' pareado.
 
 NO ANDROID, e a ordem importa:
 
-  1. $CA/ca.crt
+  1. $AQUI/ca-servidor/ca.crt   (so na primeira vez; vale para as duas maquinas)
      Configuracoes > Seguranca e privacidade > Mais config. de seguranca >
      Criptografia e credenciais > Instalar um certificado > **Certificado CA**
 
@@ -68,7 +64,7 @@ NO ANDROID, e a ordem importa:
      mesmo caminho, mas > **Certificado de usuario de VPN e app**
      (exige bloqueio de tela configurado no aparelho)
 
-Depois abra https://$(openssl x509 -in "$CA/nginx/server.crt" -noout -subject | sed 's/.*CN *= *//') no **Chrome**.
+Depois abra https://<IP da maquina> no **Chrome**, em qualquer rede e nas duas maquinas.
 Firefox e DuckDuckGo nao acessam o keystore do Android e nao vao funcionar.
 
 Para tirar o acesso desse aparelho:  bash scripts/revogar.sh $NOME

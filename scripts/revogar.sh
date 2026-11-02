@@ -10,9 +10,7 @@ AQUI="$(cd "$(dirname "$0")/.." && pwd)"
 CA="$AQUI/ca"
 NOME="${1:-}"
 
-# O openssl.cnf referencia $ENV::SAN e o OpenSSL le o arquivo inteiro em qualquer comando.
-export SAN="${SAN:-DNS:nao-usado}"
-
+[ -f "$CA/ca.key" ] || { echo "ERRO: a CA de cliente nao esta nesta maquina. Revogue na principal."; exit 3; }
 [ -n "$NOME" ] || {
   echo "uso: bash $0 <nome-do-aparelho>"
   echo
@@ -43,5 +41,9 @@ else
 fi
 
 echo
-echo "'$NOME' nao entra mais. Conferir os revogados com:"
+echo "'$NOME' nao entra mais NESTA maquina. Na outra, copie a CRL e de reload:"
+echo "  scp $CA/nginx/crl.pem <outra>:<compozy-lan>/ca/nginx/crl.pem"
+echo "  ssh <outra> docker exec compozy-lan nginx -s reload"
+echo
+echo "Conferir os revogados com:"
 echo "  openssl crl -in $CA/nginx/crl.pem -noout -text | grep -A2 'Serial Number'"
