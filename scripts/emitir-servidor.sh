@@ -28,6 +28,9 @@ flock 9
 IPS="$(ips_lan | tr '\n' ' ')"
 IPS="${IPS% }"
 
+# Icones com badge do IP (servidos do disco, sem reload). Falhar aqui nao impede o certificado.
+bash "$AQUI/scripts/gerar-icones.sh" || echo "  AVISO: icones nao atualizados (scripts/gerar-icones.sh)"
+
 if [ "$FORCAR" != "--forcar" ] && [ "$(cat "$SCA/ips" 2>/dev/null)" = "$IPS" ] \
    && openssl verify -CAfile "$SCA/ca.crt" "$NGINX/server.crt" >/dev/null 2>&1 \
    && openssl x509 -in "$NGINX/server.crt" -noout -checkend $((30 * 86400)) >/dev/null; then

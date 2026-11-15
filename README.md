@@ -73,6 +73,7 @@ O repositório traz só o gerador. As CAs e os certificados são criados localme
 no git.
 
 ```bash
+echo trabalho > perfil               # ou pessoal: a badge do ícone (seção "Ícones")
 bash scripts/criar-ca.sh             # CA de cliente (pareamento)
 bash scripts/criar-ca-servidor.sh    # CA de servidor + primeiro certificado do nginx
 bash scripts/instalar-dispatcher.sh  # gera o gancho e mostra o `sudo install` para rodar
@@ -94,6 +95,7 @@ scp principal:<compozy-lan>/ca/nginx/crl.pem ca/nginx/crl.pem    # revogações
 scp -r principal:<compozy-lan>/ca-servidor .                     # emite o próprio cert
 chmod 700 ca-servidor && chmod 600 ca-servidor/ca.key
 
+echo pessoal > perfil                 # a badge do ícone desta máquina
 bash scripts/emitir-servidor.sh --forcar
 bash scripts/instalar-dispatcher.sh   # e rode o `sudo install` que ele mostrar
 docker compose up -d
@@ -141,6 +143,22 @@ Três coisas que valem saber antes:
 Quem instalou antes da CA de servidor tem a antiga `Compozy LAN CA` em **Credenciais confiáveis >
 Usuário**. Ela pode ser removida: o servidor não usa mais, e ela não tem restrição de faixa. O
 `.p12` continua valendo.
+
+## Ícones: qual máquina, qual rede
+
+O nginx troca favicons e ícones do PWA por versões com duas badges:
+
+- **perfil**, no topo à direita: maleta (`trabalho`) ou casa (`pessoal`). Vem do arquivo local
+  `perfil`, fora do git (sem ele, não aparece badge de perfil). Para sobrepor pontualmente, use
+  `COMPOZY_LAN_PERFIL`
+- **IP**, na faixa de baixo: primeiro e último octeto do IP aberto no celular (`192..173`)
+
+Cada IP é uma origem, então vira um webapp separado no Android, cada um com seu ícone. O
+`gerar-icones.sh` gera um jogo por IP em `icons/<ip>/`, chamado pelo `emitir-servidor.sh` a cada
+rede, e o nginx escolhe pelo Host. Para host sem jogo, ele serve `icons/base/`, os originais em
+cache. Trocou o `perfil` ou o Compozy mudou os ícones? Rode `bash scripts/gerar-icones.sh --forcar`.
+Um webapp já instalado só troca de ícone quando o Chrome atualiza o WebAPK (pode levar dias);
+para trocar na hora, reinstale.
 
 ## Firewall
 
@@ -194,7 +212,10 @@ apps) tem a 443 como destino, então continua no túnel. Conferir: `ip rule show
 | `ca-servidor/ca.crt` | vai para o celular como Certificado CA |
 | `ca-servidor/90-compozy-lan` | o gancho gerado por `instalar-dispatcher.sh`, antes do `sudo install` |
 
-`ca/` e `ca-servidor/` estão no `.gitignore`.
+| `perfil` | `trabalho` ou `pessoal`: a badge do ícone desta máquina |
+| `icons/` | ícones gerados por `gerar-icones.sh`: `base/` (originais) e um jogo por IP |
+
+`ca/`, `ca-servidor/`, `perfil` e `icons/` estão no `.gitignore`.
 
 ## Detalhes que não são preferência, são necessidade
 

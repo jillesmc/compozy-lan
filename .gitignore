@@ -12,3 +12,7 @@ ca-servidor/
 *.csr
 *.srl
 .env
+
+# Por maquina: perfil e icones gerados (scripts/gerar-icones.sh).
+perfil
+icons/

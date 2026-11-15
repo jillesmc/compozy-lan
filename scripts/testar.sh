@@ -113,6 +113,23 @@ else
 fi
 rm -rf "$tmp"
 
+echo "8. icones com badge: o jogo do IP para o IP, os originais para host sem jogo"
+if [ -f "$CLI.crt" ]; then
+  for alvo in "$IP" 127.0.0.1; do
+    pasta="$AQUI/icons/$alvo"; [ -d "$pasta" ] || pasta="$AQUI/icons/base"
+    for f in favicon.svg favicon.ico apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png; do
+      if timeout 30 curl -fsS --cacert "$SCA/ca.crt" --cert "$CLI.crt" --key "$CLI.key" \
+           "https://$alvo/$f" 2>/dev/null | cmp -s - "$pasta/$f"; then
+        ok "$alvo/$f = icons/$(basename "$pasta")/$f"
+      else
+        nok "$alvo/$f nao veio de icons/$(basename "$pasta")/ (rode scripts/gerar-icones.sh)"
+      fi
+    done
+  done
+else
+  echo "       pulado: nao existe o aparelho 'teste'."
+fi
+
 echo
 if [ "$falhas" -eq 0 ]; then
   echo "Tudo certo. Acesse https://$IP no aparelho pareado, pelo Chrome."
