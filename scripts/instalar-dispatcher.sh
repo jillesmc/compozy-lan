@@ -20,6 +20,9 @@ cat > "$GANCHO" <<EOF
 # compozy-lan: reemite o certificado do servidor quando uma interface ganha IP.
 # Gerado por $AQUI/scripts/instalar-dispatcher.sh. Log: journalctl -t compozy-lan
 case "\$2" in up|dhcp4-change) ;; *) exit 0 ;; esac
+# Respostas do nginx (sport 443) pela tabela main, antes da regra fwmark 0x5 do Netskope, que
+# jogaria no tunel sta0 a resposta de quem chegou pela LAN (README, "VPN corporativa").
+ip rule show pref 0 | grep -q 'sport 443' || ip rule add pref 0 ipproto tcp sport 443 lookup main
 runuser -u '$DONO' -- bash '$AQUI/scripts/emitir-servidor.sh' 2>&1 | logger -t compozy-lan
 EOF
 

@@ -162,6 +162,27 @@ done
 
 `ufw allow 443` sozinho abriria a porta em todas as interfaces, para qualquer origem.
 
+## VPN corporativa
+
+O Netskope Private Access (NPA, túnel `sta0`) marca com `fwmark 0x5`, na chain `mangle OUTPUT`
+(`iptables -t mangle -S`, comentário `npa`), o que vai para as faixas de aplicação privada, e uma
+`ip rule` de prioridade 1 manda o marcado para a tabela 9, que é o túnel. Várias faixas do escritório
+(`10.100.0.0/23`, `10.100.180.0/22`, ...) estão lá para QUALQUER porta de destino. Isso pega também
+a RESPOSTA do nginx, cujo destino é a porta alta do celular: o SYN chega pelo cabo, o SYN-ACK sai por
+`sta0` e o handshake nunca fecha (`ss` mostra `SYN-RECV`; `tcpdump -ni any` mostra `enx… In` e
+`sta0 Out`). Não é por ser HTTPS: a regra web do Netskope casa só `dport 80,443`, e a resposta do
+nginx tem a 443 como origem. Faixas cadastradas só para algumas portas (ex.: `10.101.0.0/16`) não
+são afetadas.
+
+O gancho do NetworkManager põe, antes da regra do Netskope:
+
+```bash
+ip rule add pref 0 ipproto tcp sport 443 lookup main
+```
+
+Só casa pacote saindo da porta 443 LOCAL, isto é, resposta do nginx. Conexão de saída (navegador,
+apps) tem a 443 como destino, então continua no túnel. Conferir: `ip rule show pref 0`.
+
 ## Arquivos
 
 | | |
